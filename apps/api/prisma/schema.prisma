@@ -1,0 +1,191 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model UserAccount {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  passwordHash  String?
+  roles         String[] @default(["parent"])
+  lightAccess   Boolean  @default(false)
+  consentRecords Json?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  children      ChildProfile[]
+  auditLogs     AuditTrail[]
+  notifications NotificationEvent[]
+  refreshTokens RefreshToken[]
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model ChildProfile {
+  id          String   @id @default(cuid())
+  parentId    String
+  parent      UserAccount @relation(fields: [parentId], references: [id], onDelete: Cascade)
+  name        String?
+  birthDate   DateTime
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  serviceRecords ServiceRecord[]
+}
+
+model ServiceRecord {
+  id            String   @id @default(cuid())
+  childId       String
+  child         ChildProfile @relation(fields: [childId], references: [id], onDelete: Cascade)
+  serviceType   String   // mini_survey | comprehensive_analysis
+  journeyState  String   @default("started") // service journey machine
+  paymentState  String   @default("pending") // payment machine
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  formSessions FormSession[]
+  caseRecord   Case?
+}
+
+model MasterQuestionBank {
+  id              String   @id @default(cuid())
+  questionText    String
+  type            String   // single_choice | multi_choice | scale | text | number
+  options         Json?    @db.JsonB
+  validationRules Json?    @db.JsonB
+  ageRelevance    String[]
+  category        String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model FormTemplate {
+  id                      String   @id @default(cuid())
+  type                    String   // main_form | mini_survey | supplementary
+  currentPublishedVersion String?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  versions FormVersion[]
+}
+
+model FormVersion {
+  id            String   @id @default(cuid())
+  templateId    String
+  template      FormTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  semver        String
+  ageVariants   String[]
+  questionsRef  String[]
+  publishedAt   DateTime?
+  isLocked      Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  sessions FormSession[]
+}
+
+model FormSession {
+  id                String   @id @default(cuid())
+  serviceRecordId   String
+  serviceRecord     ServiceRecord @relation(fields: [serviceRecordId], references: [id], onDelete: Cascade)
+  templateVersionId String
+  templateVersion   FormVersion @relation(fields: [templateVersionId], references: [id], onDelete: Restrict)
+  ageVariant        String
+  state             String   @default("draft") // draft | preview | submitted | snapshot_locked
+  draftPayload      Json?    @db.JsonB
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  snapshot FormSubmissionSnapshot?
+}
+
+model FormSubmissionSnapshot {
+  id                String   @id @default(cuid())
+  formSessionId     String   @unique
+  formSession       FormSession @relation(fields: [formSessionId], references: [id], onDelete: Cascade)
+  templateVersionId String
+  answers           Json     @db.JsonB
+  normalizedPayload Json     @db.JsonB
+  submittedAt       DateTime @default(now())
+  hash              String
+}
+
+model Case {
+  id              String   @id @default(cuid())
+  serviceRecordId String   @unique
+  serviceRecord   ServiceRecord @relation(fields: [serviceRecordId], references: [id], onDelete: Cascade)
+  expertAssigned  String?
+  state           String   @default("created") // case machine
+  aiRunIds        String[]
+  redFlags        String[]
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  aiRuns AIRun[]
+  report Report?
+}
+
+model AIRun {
+  id                String   @id @default(cuid())
+  caseId            String
+  caseRecord        Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  inputSnapshotId   String
+  model             String
+  outputPayload     Json     @db.JsonB
+  state             String   @default("started") // started | completed | failed_boundary
+  costTokens        Int?
+  startedAt         DateTime @default(now())
+  completedAt       DateTime?
+}
+
+model Report {
+  id          String   @id @default(cuid())
+  caseId      String   @unique
+  caseRecord  Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  versions    Json     @db.JsonB
+  sharedTo    String[]
+  viewLog     Json?    @db.JsonB
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model AuditTrail {
+  id           String   @id @default(cuid())
+  actorId      String?
+  actor        UserAccount? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action       String
+  resource     String
+  resourceId   String?
+  beforeState  String?
+  afterState   String?
+  meta         Json?    @db.JsonB
+  ip           String?
+  occurredAt   DateTime @default(now())
+}
+
+model NotificationEvent {
+  id         String   @id @default(cuid())
+  recipient  String
+  userId     String?
+  user       UserAccount? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  channel    String   // email | sms
+  type       String
+  state      String   @default("queued") // queued | sent | delivered | bounced
+  payload    Json?    @db.JsonB
+  queuedAt   DateTime @default(now())
+  sentAt     DateTime?
+  deliveredAt DateTime?
+  error      String?
+}
